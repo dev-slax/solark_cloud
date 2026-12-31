@@ -11,7 +11,7 @@
           "plant_id": "Plant ID",
           "scan_interval": "Scan interval (seconds)",
           "auth_mode": "Authentication mode",
-          "invert_grid_sign": "Invert grid import/export sign"
+          "invert_grid_sign": "Invert legacy signed grid power"
         }
       },
       "reauth_confirm": {
@@ -25,12 +25,25 @@
     },
     "error": {
       "cannot_connect": "Could not connect to MySolArk or validate this Plant ID.",
-      "invalid_input": "Username, password, and Plant ID are required.",
+      "invalid_input": "Enter non-empty credentials and a valid Plant ID (letters, digits, underscores or hyphens).",
       "invalid_auth": "MySolArk rejected the credentials."
     },
     "abort": {
       "already_configured": "This Plant ID is already configured.",
       "reauth_successful": "MySolArk credentials were updated successfully."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sol-Ark settings",
+        "description": "The grid-sign option applies only when direction flags are absent. Home Assistant's time zone must match the plant's time zone.",
+        "data": {
+          "scan_interval": "Scan interval (seconds)",
+          "auth_mode": "Authentication mode",
+          "invert_grid_sign": "Invert legacy signed grid power"
+        }
+      }
     }
   }
 }

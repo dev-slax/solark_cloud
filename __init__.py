@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 import logging
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -11,7 +12,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import SolarkApiError, SolarkAuthError, SolarkCloudClient
+from .api import PlantUpdate, SolarkApiError, SolarkAuthError, SolarkCloudClient
 from .const import (
     AUTH_MODE_AUTO,
     AUTH_MODES,
@@ -35,7 +36,7 @@ _LOGGER = logging.getLogger(__name__)
 def _bounded_scan_interval(value: Any) -> int:
     try:
         seconds = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return DEFAULT_SCAN_INTERVAL
     return max(MIN_SCAN_INTERVAL, min(MAX_SCAN_INTERVAL, seconds))
 
@@ -43,7 +44,7 @@ def _bounded_scan_interval(value: Any) -> int:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
 
-    legacy_api_url = entry.data.get(CONF_BASE_URL, DEFAULT_API_URL).rstrip("/")
+    legacy_api_url = str(entry.data.get(CONF_BASE_URL, DEFAULT_API_URL)).rstrip("/")
     api_url = legacy_api_url if legacy_api_url in KNOWN_API_URLS else DEFAULT_API_URL
     if legacy_api_url != api_url:
         _LOGGER.warning("Ignoring unsupported legacy Sol-Ark API base URL")
@@ -56,6 +57,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         auth_mode = AUTH_MODE_AUTO
     invert_grid = bool(entry.options.get(CONF_INVERT_GRID_SIGN, False))
 
+    zone = ZoneInfo(hass.config.time_zone)
     client = SolarkCloudClient(
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
@@ -67,26 +69,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         auth_mode=auth_mode,
     )
 
+    update = PlantUpdate(client, zone, invert_grid)
+
     async def async_update_data() -> dict[str, Any]:
         try:
-            flow = await client.get_flow()
-            flow_metrics = client.parse_metrics_from_flow(flow, invert=invert_grid)
-
-            generation = await client.get_generation_use()
-            energy_today = client.parse_energy_today_from_generation_use(generation)
-            cloud_energy = client.parse_grid_energy_today_from_generation_use(generation)
-
-            metrics = flow_metrics | {"energy_today": energy_today} | cloud_energy
-            return {"metrics": metrics, "last_error": None}
-        except SolarkAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except SolarkApiError as err:
-            raise UpdateFailed(str(err)) from err
+            return await update.async_refresh()
+        except SolarkAuthError:
+            raise ConfigEntryAuthFailed("authentication rejected") from None
+        except SolarkApiError:
+            raise UpdateFailed(update.status) from None
 
     coordinator = DataUpdateCoordinator(
         hass,
         _LOGGER,
         name=f"{DOMAIN}_coordinator",
+        config_entry=entry,
         update_method=async_update_data,
         update_interval=timedelta(seconds=update_seconds),
     )
@@ -96,6 +93,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = {
         "client": client,
         "coordinator": coordinator,
+        "update": update,
     }
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
